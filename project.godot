@@ -1,0 +1,30 @@
+; Crater Crew — original LAN artillery game.
+config_version=5
+
+[application]
+config/name="Crater Crew"
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.7", "GL Compatibility")
+config/icon="res://assets/icon.svg"
+
+[autoload]
+Session="*res://scripts/network_session.gd"
+
+[display]
+window/size/viewport_width=1440
+window/size/viewport_height=900
+window/size/window_width_override=1280
+window/size/window_height_override=800
+window/size/min_width=1024
+window/size/min_height=640
+window/stretch/mode="canvas_items"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/default_filters/use_nearest_mipmap_filter=false
+environment/defaults/default_clear_color=Color(0.95, 0.94, 0.89, 1)
+
+[audio]
+driver/enable_input=false
+

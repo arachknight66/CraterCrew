@@ -1,0 +1,7 @@
+.godot/
+.tools/
+dist/
+test-results/
+*.tmp
+__pycache__/
+

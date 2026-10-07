@@ -1,0 +1,52 @@
+# Verification guide
+
+Automated tests and single-machine sessions cannot establish physical LAN or native Windows compatibility. Record the commands, Godot version, operating systems, and outcomes for each release. Do not mark a check complete unless it was actually run.
+
+## Automated checks
+
+```sh
+./.tools/godot --headless --path . --script tests/test_simulation.gd
+python3 tools/test_network.py --godot .tools/godot
+```
+
+The simulation runner exits nonzero if a check fails. The network harness starts independent processes and compares authoritative results. Its default suite covers complete two-, three-, and four-player matches, plus two-player reconnection and rematch scenarios. Optional selection: `--players 2 3 4 --scenarios match reconnect rematch`. Test-only accelerated playback does not change production match timing.
+
+## Simulation acceptance
+
+- Generate several terrain seeds; starting tanks are separated and grounded over an indestructible floor.
+- Verify every weapon, high and low angles, minimum and maximum power, opposing wind, boundary exits, apex splitting, burrowing, rolling, and the one-bounce skipper.
+- Confirm swept collision catches thin crossings and every projectile resolves within its lifetime bound.
+- Fire into terrain repeatedly: craters persist, tanks settle, and the bottom layer remains.
+- Attempt to drive beyond the 80-unit budget, uphill over the limit, off either map edge, and into another tank. Verify blocked movement does not push tanks through obstacles.
+- Verify opponent proximity points, self-hit deductions, misses, multiple scatter explosions, and tied results. Tanks remain active after hits.
+- Finish all ten rounds: each player spends precisely ten shots, no ammunition becomes negative, wind stays fixed through each round, and the initial turn order reverses each round. Let the final projectile and explosion resolve before scoring the result.
+
+## Network acceptance
+
+- Run host and clients in **independent processes** for two-, three-, and four-player complete matches. Compare final terrain, scores, inventory, round, turn, and phase at each client.
+- Try duplicate fire requests, commands from a non-active player, stale match/turn IDs, an empty weapon, nonfinite angle/power, and movement beyond the allowance. The host must reject these without advancing the turn or corrupting state.
+- Try a fifth player, a late join after the match starts, and a mismatched protocol version. Confirm useful errors.
+- Disconnect an idle player and an active player. An already accepted shot must finish, then the game pauses for reconnection. Rejoin with the same session token before the window expires, and verify synchronization and turn preservation.
+- Let a seat expire. Three or four players can continue if at least two remain; a two-player match ends by forfeit. Expired tokens cannot reclaim a retired seat.
+- Exit the host and confirm clients return to a clear ended-session state. Rematch after an ordinary result and confirm fresh terrain, ammunition, scores, and match identity.
+
+## Presentation acceptance
+
+- Inspect both **1280×720** and **1920×1080** windows, including menus, room discovery, ready lobby, every battle HUD control, result screen, and settings. Check labels, text contrast, and that controls remain inside the window.
+- Verify A/D driving, keyboard aiming/power, Space fire, mouse controls, disabled fire while waiting, preserved angle/power, and the previous-shot trail.
+- Check layered scenery, tank placement after terrain damage, all six weapon icons, projectile and explosion playback, modest shake, reduced-shake settings, and each audio effect.
+- Test volume endpoints and fullscreen switching. Confirm leaving a screen does not leave projectile playback or sound looping.
+- Start the exported Linux build from a directory outside the source tree, with `.godot/` and `.tools/` unavailable. Repeat with the Windows build on native Windows. The portable package must contain everything needed to play.
+
+## Physical Windows/Linux LAN acceptance
+
+This check needs two physical computers and is **not replaced by localhost or headless automation**.
+
+1. Put one Windows x86-64 machine and one Linux x86-64 machine on the same LAN and extract the corresponding release packages.
+2. Host on Linux, then join from Windows using automatic discovery. Confirm the correct name/address and ready state appear. Finish a complete match using all six weapons.
+3. Host on Windows, then join from Linux using direct IP. Finish another complete match and start a rematch.
+4. Repeat with two more clients if hardware is available. Verify four-player scoreboards and complete all ten rounds.
+5. Briefly disconnect a client's network during aiming and during projectile playback. Restore it within 30 seconds and verify the automatic reconnect. Repeat beyond 30 seconds and verify retirement/forfeit.
+6. Check firewall behavior and discovery versus direct joining. If room discovery is blocked by the router, record that constraint; direct IP must still work when unicast traffic is allowed.
+
+Record Windows version, Linux distribution, network type, firewall rules, machine roles, player counts, build hashes, and pass/fail notes. If hardware is unavailable, explicitly report **physical Windows/Linux LAN verification not performed**.
