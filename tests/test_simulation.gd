@@ -46,6 +46,7 @@ func _flat_match(count: int = 2) -> Dictionary:
 	for index: int in range(count):
 		state["players"][index]["x"] = 300.0 + index * 250.0
 		state["players"][index]["y"] = 520.0
+		state["players"][index]["body_angle"] = 0.0
 	return state
 
 
@@ -108,7 +109,11 @@ func _test_scoring_and_craters() -> void:
 	_check(state["players"][0]["score"] == 60, "A blast centered inside an opponent's hull must award maximum points")
 	_check(state["players"][1]["score"] == 0, "Damage must award the shooter rather than subtract from the target")
 	_check(state["terrain"][500] > 550.0 and state["terrain"][420] == 520.0, "A crater must remove local terrain only")
-	_check(state["players"][1]["y"] > 540.0, "A tank must settle after the ground beneath it disappears")
+	_check(state["players"][1]["y"] == 520.0, "An impact must leave a tank in place for gravity to move it on later ticks")
+	var dynamics: Dictionary = {1: 0.0, 2: 0.0}
+	for tick: int in range(120):
+		simulation._step_tank(state["players"][1], state["terrain"], dynamics, 1.0 / 120.0)
+	_check(state["players"][1]["y"] > 540.0, "A tank must fall and settle after ground beneath it disappears")
 	_check(explosions[0]["points"].get(2) == 60, "Explosion events must expose score feedback")
 	state = _flat_match()
 	explosions = []

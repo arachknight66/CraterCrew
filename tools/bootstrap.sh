@@ -15,7 +15,9 @@ if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
   exit 1
 fi
 mkdir -p "$ROOT/.tools/export_templates"
-curl --fail --location --silent --show-error --retry 3 "$BASE/SHA512-SUMS.txt" -o "$ROOT/.tools/SHA512-SUMS.txt"
+if [[ ! -s "$ROOT/.tools/SHA512-SUMS.txt" ]]; then
+  curl --fail --location --silent --show-error --retry 3 "$BASE/SHA512-SUMS.txt" -o "$ROOT/.tools/SHA512-SUMS.txt"
+fi
 
 verify() {
   python3 - "$ROOT/.tools/SHA512-SUMS.txt" "$1" "$2" <<'PY'
@@ -54,9 +56,10 @@ if [[ "$MODE" != --templates-only ]]; then
 import pathlib, shutil, sys, zipfile
 root, release = pathlib.Path(sys.argv[1]), sys.argv[2]
 with zipfile.ZipFile(root / '.tools/godot.zip') as archive:
-    with archive.open('Godot_v' + release + '_linux.x86_64') as source, (root / '.tools/godot').open('wb') as target:
+    with archive.open('Godot_v' + release + '_linux.x86_64') as source, (root / '.tools/godot.tmp').open('wb') as target:
         shutil.copyfileobj(source, target)
-(root / '.tools/godot').chmod(0o755)
+(root / '.tools/godot.tmp').chmod(0o755)
+(root / '.tools/godot.tmp').replace(root / '.tools/godot')
 PY
 fi
 

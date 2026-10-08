@@ -14,7 +14,17 @@ Use the same build on every computer. This is one player per computer; there is 
 
 ## Controls and rules
 
-Use the on-screen angle, power, and weapon controls, then fire. **A / D** drive left and right, the **arrow keys** adjust the shot, **Space** fires, and **F11** toggles fullscreen. Volume and reduced screen shake are available in settings. Previous angle and power are remembered. The faint trail shows your previous shot; there is no predicted trajectory.
+Use the on-screen angle, power, and weapon controls, then fire. Previous angle and power are remembered. The faint trail shows your previous shot; there is no predicted trajectory. Volume and reduced screen shake are available in settings.
+
+| Key | Action |
+| --- | --- |
+| A / D | Drive left / right |
+| Left / Right arrows | Adjust angle |
+| Up / Down arrows | Adjust power |
+| 1–6 | Select a weapon |
+| Space | Fire |
+| Escape | Open settings |
+| F11 | Toggle fullscreen |
 
 - Each round gives every remaining player one shot. The first round's order is shuffled, then reverses each round. Wind changes only between rounds.
 - Drive up to **80 world units** per turn across a **1,600-unit** landscape. Steep uphill ground, tank overlap, and battlefield edges stop movement. Tanks must stop and settle before firing.
@@ -80,9 +90,10 @@ The scripts import project assets first and export both targets with the matchin
 ```sh
 ./.tools/godot --headless --path . --script tests/test_simulation.gd
 python3 tools/test_network.py --godot .tools/godot
+XDG_DATA_HOME="$(mktemp -d)" ./.tools/godot --headless --path . --script tests/test_ui.gd
 ```
 
-The network harness launches independent headless host/client processes. The default suite covers complete two-, three-, and four-player matches, reconnection, and rematches. See `docs/TESTING.md` for graphical acceptance and the physical cross-platform LAN check. Local automated tests cannot establish compatibility between physical Windows and Linux computers.
+The network harness launches independent headless host/client processes. The default suite covers complete two-, three-, and four-player matches, discovery, reconnection, rematches, departures, grace expiry, and rejection of incompatible or extra players. The UI smoke test checks the real scene and controls with isolated settings. See `docs/TESTING.md` for graphical acceptance and the physical cross-platform LAN check. Local automated tests cannot establish compatibility between physical Windows and Linux computers.
 
 ## Project layout and tuning
 

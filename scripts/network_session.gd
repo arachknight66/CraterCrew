@@ -7,7 +7,7 @@ signal shot_started(playback: Dictionary)
 signal session_ended(reason: String)
 
 const Simulation = preload("res://scripts/game_simulation.gd")
-const PROTOCOL := 1
+const PROTOCOL := 2
 const GAME_PORT := 24570
 const RECONNECT_MS := 30000
 const MOVE_LOCK_MS := 80
@@ -38,6 +38,7 @@ var _disconnect_started := 0
 var _next_retry := 0
 var _connect_deadline := 0
 var _last_move_ms := -1000
+var _fire_after_move_ms := 0
 var _resolution_generation := 0
 var _pending_final: Dictionary = {}
 
@@ -140,7 +141,15 @@ func request_rematch() -> void:
 
 
 func _make_player(id: int, player_name: String, ready_value: bool = false) -> Dictionary:
-	return {"id": id, "name": _clean_name(player_name), "color": (id - 1) % 4,
+	var used_colors: Array = []
+	for player in roster:
+		used_colors.append(int(player.color))
+	var color_index := 0
+	for candidate in range(4):
+		if not used_colors.has(candidate):
+			color_index = candidate
+			break
+	return {"id": id, "name": _clean_name(player_name), "color": color_index,
 		"ready": ready_value, "connected": true}
 
 
@@ -213,6 +222,7 @@ func _hello(protocol: int, player_name: String, token: String) -> void:
 	_unauthenticated.erase(peer_id)
 	_identity.rpc_id(peer_id, player_id, token)
 	_sync_pause()
+	_set_status("%s connected." % _roster_player(player_id).name)
 	_publish()
 	if state.get("phase") == "resolving" and not _pending_final.is_empty():
 		_notice.rpc_id(peer_id, "Reconnected. The current shot is finishing.")
@@ -232,7 +242,7 @@ func _reject_peer(peer_id: int, reason: String) -> void:
 	_unauthenticated.erase(peer_id)
 	var peer = multiplayer.multiplayer_peer
 	await get_tree().create_timer(0.15).timeout
-	if is_host and multiplayer.multiplayer_peer == peer:
+	if is_host and multiplayer.multiplayer_peer == peer and multiplayer.get_peers().has(peer_id):
 		peer.disconnect_peer(peer_id)
 
 
@@ -264,7 +274,10 @@ func _begin_match() -> void:
 	_deadlines.clear()
 	paused = false
 	_last_move_ms = -1000
+	_fire_after_move_ms = 0
 	state = _sim.new_match(roster.duplicate(true), randi())
+	for player in state.get("players", []):
+		player["settling"] = false
 	state["previous_trails"] = {}
 	_set_status("Match started")
 	_publish()
@@ -290,15 +303,28 @@ func _handle_action(id: int, kind: String, values: Dictionary) -> void:
 		return
 	if values.get("match_id") != state.get("match_id") or values.get("turn_id") != state.get("turn_id"):
 		return
+	if _tank(id).get("settling", false):
+		return
 	if kind == "move":
+		if Time.get_ticks_msec() - _last_move_ms < MOVE_LOCK_MS:
+			return
 		var distance = values.get("distance")
 		if not _valid_number(distance) or absf(float(distance)) > 8.0 or is_zero_approx(float(distance)):
 			return
 		if _sim.move_tank(state, id, float(distance)):
 			_last_move_ms = Time.get_ticks_msec()
+			var tank := _tank(id)
+			# The simulation supplies the complete drive/fall/landing timeline.
+			# Grounded driving can continue every 80 ms; an airborne tank must
+			# finish landing before another move, and every move delays firing.
+			var duration := maxf(float(tank.get("move_duration", 0.08)), 0.08)
+			_fire_after_move_ms = _last_move_ms + int(ceil(duration * 1000.0))
+			if tank.get("move_airborne", false):
+				tank["settling"] = true
+				_finish_settling(id, duration)
 			_publish()
 	elif kind == "fire":
-		if Time.get_ticks_msec() - _last_move_ms < MOVE_LOCK_MS:
+		if Time.get_ticks_msec() < _fire_after_move_ms:
 			return
 		var weapon = values.get("weapon")
 		var angle = values.get("angle")
@@ -312,6 +338,18 @@ func _handle_action(id: int, kind: String, values: Dictionary) -> void:
 		if tank.is_empty() or weapon >= ammo.size() or int(ammo[weapon]) <= 0 or tank.get("retired", false):
 			return
 		_resolve(id, int(weapon), float(angle), float(power))
+
+
+func _finish_settling(id: int, duration: float) -> void:
+	var match_id = state.get("match_id")
+	var turn_id = state.get("turn_id")
+	await get_tree().create_timer(duration).timeout
+	if not is_host or state.get("match_id") != match_id or state.get("turn_id") != turn_id:
+		return
+	var tank := _tank(id)
+	if not tank.is_empty():
+		tank["settling"] = false
+		_publish()
 
 
 func _valid_number(value) -> bool:
@@ -328,6 +366,14 @@ func _resolve(id: int, weapon: int, angle: float, power: float) -> void:
 	playback["weapon"] = weapon
 	_history[id] = playback.get("trails", []).duplicate(true)
 	_pending_final["previous_trails"] = _history.duplicate(true)
+	var shooter := _tank(id)
+	shooter["angle"] = angle
+	shooter["power"] = power
+	shooter["fuel"] = 0.0
+	for final_player in _pending_final.get("players", []):
+		if int(final_player.id) == id:
+			shooter["ammo"] = final_player.ammo.duplicate()
+			break
 	state["phase"] = "resolving"
 	state["last_shooter_id"] = id
 	_resolution_generation += 1
@@ -345,6 +391,7 @@ func _resolve(id: int, weapon: int, angle: float, power: float) -> void:
 		for player in roster:
 			player.ready = false
 	_last_move_ms = -1000
+	_fire_after_move_ms = 0
 	_sync_pause()
 	_expire_players()
 	_publish()
@@ -405,6 +452,7 @@ func _expire_players() -> void:
 	if state.get("phase") == "resolving":
 		return
 	var changed := false
+	var previous_phase: String = str(state.get("phase", ""))
 	for id in _deadlines.keys():
 		if Time.get_ticks_msec() < int(_deadlines[id]):
 			continue
@@ -412,16 +460,26 @@ func _expire_players() -> void:
 		for token in _tokens.keys():
 			if _tokens[token] == id:
 				_tokens.erase(token)
-		if state.get("phase") == "lobby":
+		if state.get("phase") in ["lobby", "results"]:
+			# A completed match is immutable. Retiring an absent lobby seat must
+			# not turn an already-earned points victory into a DNF.
 			roster = roster.filter(func(player): return player.id != id)
 		else:
 			_sim.retire_player(state, int(id))
 		changed = true
 	if changed:
-		if state.get("phase") == "results":
+		if previous_phase != "results" and state.get("phase") == "results":
 			for player in roster:
 				player.ready = false
 		_sync_pause()
+		if state.get("phase") == "results":
+			_set_status("Match complete. Vote for a rematch.")
+		elif state.get("phase") == "lobby":
+			_set_status("Lobby updated. Waiting for players to ready up.")
+		elif paused:
+			_set_status("Waiting for disconnected players to reconnect…")
+		else:
+			_set_status("Disconnected player retired. Play resumes.")
 		_publish()
 
 
@@ -540,6 +598,8 @@ func _process(_delta: float) -> void:
 func _set_status(message: String) -> void:
 	status_message = message
 	status_changed.emit(message)
+	if is_host:
+		_notice.rpc(message)
 
 
 func _flush_peer() -> void:
@@ -573,6 +633,8 @@ func _reset(close_connection: bool = true) -> void:
 	_rematch_votes.clear()
 	_history.clear()
 	_pending_final.clear()
+	_last_move_ms = -1000
+	_fire_after_move_ms = 0
 	_resume_token = ""
 	_reconnecting = false
 	_connect_deadline = 0

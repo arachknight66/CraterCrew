@@ -26,7 +26,8 @@ def run_match(godot: str, players: int, scenario: str, timeout: float) -> None:
         directory = Path(work)
         processes: list[tuple[subprocess.Popen, object, Path, Path]] = []
         try:
-            for index in range(players):
+            process_count = players + 1 if scenario in ("full", "running") else players
+            for index in range(process_count):
                 role = "host" if index == 0 else "client"
                 result_path = directory / f"{index}.json"
                 log_path = directory / f"{index}.log"
@@ -48,14 +49,28 @@ def run_match(godot: str, players: int, scenario: str, timeout: float) -> None:
                     raise AssertionError(f"A {players}-player {scenario} peer failed")
                 time.sleep(0.1)
             results = []
-            for process, log, result_path, _ in processes:
+            for process, log, result_path, log_path in processes:
                 log.flush()
                 assert process.returncode == 0, "Peer exited unsuccessfully"
+                assert "ERROR:" not in log_path.read_text(), "Godot reported an error during the scenario"
                 assert result_path.exists(), "Peer produced no result"
                 result = json.loads(result_path.read_text())
                 assert result.get("ok"), result
                 results.append(result)
             host = results[0]
+            if scenario == "settling":
+                assert host.get("flat_driving_verified") and results[1].get("airborne_lock_verified"), results
+                assert all(result.get("physics_snapshots_verified") == 1 for result in results), results
+                for field in ("tank_poses_hash", "playback_digests"):
+                    assert results[1][field] == host[field], f"Peers disagree on {field} after landing"
+                print("PASS: movement physics / rate-limited grounded driving, airborne action lock, landing unlock and shared playback")
+                return
+            if scenario in ("full", "running"):
+                field = "full_preserved" if scenario == "full" else "running_preserved"
+                assert all(result.get(field) for result in results[:-1]), results
+                assert results[-1].get("extra_rejected"), results
+                print(f"PASS: {scenario} lobby / extra peer rejected without disturbing existing players")
+                return
             if scenario == "leave":
                 assert host.get("forfeit") and results[1].get("left"), results
                 print("PASS: client leave / remaining player wins by forfeit")
@@ -64,15 +79,33 @@ def run_match(godot: str, players: int, scenario: str, timeout: float) -> None:
                 assert host.get("left") and results[1].get("host_exit_notified"), results
                 print("PASS: host exit / client receives explicit session-ended reason")
                 return
+            if scenario == "protocol":
+                assert all(result.get("protocol_rejected") for result in results), results
+                print("PASS: incompatible protocol / explicit rejection without lobby admission")
+                return
+            if scenario == "expiry":
+                assert host.get("forfeit") and host.get("grace_verified") and results[1].get("dropped"), results
+                print("PASS: disconnect expiry / 30-second grace policy, pause, retirement and forfeit")
+                return
+            if scenario == "results_disconnect":
+                assert host.get("results_frozen") and results[1].get("left"), results
+                print("PASS: results departure / completed scores and winners remain immutable")
+                return
             assert len({result["player_id"] for result in results}) == players
             for result in results[1:]:
-                for field in ("scores", "turn_id", "terrain_hash", "winner_ids"):
+                for field in ("scores", "turn_id", "terrain_hash", "tank_poses_hash", "winner_ids"):
                     assert result[field] == host[field], f"Peers disagree on {field}"
+            if scenario in ("match", "rematch"):
+                expected_shots = players * 10 * (2 if scenario == "rematch" else 1)
+                for result in results:
+                    assert result["physics_snapshots_verified"] == expected_shots, result
+                    assert result["movement_timelines_verified"] > 0, result
+                    assert result["playback_digests"] == host["playback_digests"], "Peers disagree on shot physics playback"
             if scenario == "reconnect":
                 assert results[1]["reconnected"], "Reconnect scenario did not disconnect"
             if scenario == "rematch":
                 assert all(result["rematch_completed"] for result in results)
-            print(f"PASS: {players} players / {scenario}; matching terrain, scores, turns and winner")
+            print(f"PASS: {players} players / {scenario}; matching terrain, tank poses, scores, turns and physics playback")
         except Exception:
             for process, log, _, log_path in processes:
                 if process.poll() is None:
@@ -98,11 +131,15 @@ def main() -> None:
     parser.add_argument("--godot", default=os.environ.get("GODOT", str(ROOT / ".tools/godot")))
     parser.add_argument("--players", type=int, nargs="+", default=[2, 3, 4], choices=[2, 3, 4])
     parser.add_argument("--timeout", type=float, default=75)
-    parser.add_argument("--scenarios", nargs="+", default=["match", "reconnect", "rematch", "leave", "host_exit"],
-                        choices=["match", "reconnect", "rematch", "leave", "host_exit"])
+    parser.add_argument("--scenarios", nargs="+", default=["match", "reconnect", "rematch", "leave", "host_exit", "protocol", "expiry", "results_disconnect", "full", "running", "settling"],
+                        choices=["match", "reconnect", "rematch", "leave", "host_exit", "protocol", "expiry", "results_disconnect", "full", "running", "settling"])
     args = parser.parse_args()
     for players in args.players:
         for scenario in args.scenarios:
+            if scenario == "full":
+                if players == 4:
+                    run_match(args.godot, players, scenario, args.timeout)
+                continue
             if scenario != "match" and players != 2:
                 continue
             run_match(args.godot, players, scenario, args.timeout)

@@ -2,7 +2,7 @@ class_name LanDiscovery
 extends Node
 
 const DISCOVERY_PORT := 24571
-const PROTOCOL := 1
+const PROTOCOL := 2
 const MAGIC := "arc-tanks-lan"
 const HOST_TTL_MS := 3500
 
@@ -20,6 +20,7 @@ func start_host(host_name: String, game_port: int) -> void:
 		_host_socket = null
 		return
 	_host_info = {"magic": MAGIC, "protocol": PROTOCOL, "port": game_port,
+		"host_id": Crypto.new().generate_random_bytes(12).hex_encode(),
 		"name": host_name.left(32), "count": 1, "status": "lobby"}
 
 
@@ -97,7 +98,10 @@ func _process(_delta: float) -> void:
 		var port := int(info.get("port", 0))
 		if port < 1024 or port > 65535:
 			continue
-		_hosts[address + ":" + str(port)] = {"address": address, "port": port,
+		var key := str(info.get("host_id", address + ":" + str(port))).left(64)
+		if _hosts.has(key) and address.begins_with("127.") and not str(_hosts[key].address).begins_with("127."):
+			address = str(_hosts[key].address)
+		_hosts[key] = {"address": address, "port": port,
 			"name": str(info.get("name", "LAN game")).left(32),
 			"count": clampi(int(info.get("count", 0)), 0, 4),
 			"status": str(info.get("status", "lobby")).left(24), "seen": now}

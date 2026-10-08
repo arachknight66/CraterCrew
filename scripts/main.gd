@@ -3,10 +3,16 @@ extends Control
 const Arena = preload("res://scripts/arena_view.gd")
 const Simulation = preload("res://scripts/game_simulation.gd")
 const Discovery = preload("res://scripts/lan_discovery.gd")
-const INK = Color("203b40")
-const CREAM = Color("f5f1e5")
-const MUTED = Color("73867d")
-const ORANGE = Color("f5a35c")
+const WeaponCard = preload("res://scripts/weapon_card.gd")
+const INK = Color("1b343a")
+const CREAM = Color("f4eddd")
+const MUTED = Color("647c7e")
+const ORANGE = Color("ffb564")
+const NAVY = Color("172d36")
+const PANEL = Color("203941")
+const CHALK = Color("e8efe5")
+const DIM = Color("8fa9aa")
+const AMBER = Color("ffc36f")
 const WEAPON_IDS = ["shell", "heavy", "scatter", "burrower", "roller", "skipper"]
 const WEAPON_NAMES = ["Shell", "Heavy", "Scatter", "Burrower", "Roller", "Skipper"]
 const WEAPON_HINTS = ["A dependable blast. Sometimes simple wins.", "A bigger blast. Make a lasting impression.", "Three little surprises, splitting at the apex.", "Goes underground before making its entrance.", "Hugs the ground, then says hello.", "One bounce. A second chance at trouble."]
@@ -40,6 +46,11 @@ var power_slider: HSlider
 var angle_value: Label
 var power_value: Label
 var fuel_label: Label
+var fuel_bar: ProgressBar
+var wind_meter: ProgressBar
+var next_label: Label
+var drive_buttons: Array[Button] = []
+var score_signature := ""
 var fire_button: Button
 var weapon_hint: Label
 var selected_weapon := 0
@@ -51,6 +62,7 @@ var move_clock := 0.0
 var drive_direction := 0
 var updating_controls := false
 var settings_panel: PanelContainer
+var settings_shade: ColorRect
 var config := ConfigFile.new()
 var sounds: Dictionary = {}
 var demo_state: Dictionary = {}
@@ -100,6 +112,8 @@ func _build_theme() -> void:
 	t.set_constant("minimum_grabber_size", "HSlider", 16)
 	t.set_constant("separation", "HBoxContainer", 14)
 	t.set_constant("separation", "VBoxContainer", 12)
+	t.set_color("font_color", "CheckButton", INK)
+	t.set_color("font_hover_color", "CheckButton", INK)
 	theme = t
 
 func _style(color: Color, radius: int = 12, border: Color = Color.TRANSPARENT, width: int = 1) -> StyleBoxFlat:
@@ -153,9 +167,7 @@ func _spacer(height: float) -> Control:
 	return spacer
 
 func _clear_screen(next: String) -> void:
-	if is_instance_valid(settings_panel):
-		settings_panel.queue_free()
-	settings_panel = null
+	_close_settings()
 	if is_instance_valid(root):
 		remove_child(root)
 		root.queue_free()
@@ -163,19 +175,22 @@ func _clear_screen(next: String) -> void:
 	status = null
 	arena = null
 	weapon_buttons.clear()
+	drive_buttons.clear()
+	score_signature = ""
 	root = Control.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(root)
 	var background := ColorRect.new()
-	background.color = CREAM
+	var in_battle := next == "battle"
+	background.color = NAVY if in_battle else CREAM
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.add_child(background)
 	var header := HBoxContainer.new()
 	header.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	header.offset_left = 36
 	header.offset_right = -36
-	header.offset_top = 22
-	header.offset_bottom = 78
+	header.offset_top = 15 if in_battle else 22
+	header.offset_bottom = 66 if in_battle else 78
 	root.add_child(header)
 	var logo := TextureRect.new()
 	logo.texture = load("res://assets/icon.svg")
@@ -185,18 +200,24 @@ func _clear_screen(next: String) -> void:
 	header.add_child(logo)
 	var brand := VBoxContainer.new()
 	brand.add_theme_constant_override("separation", 0)
-	brand.add_child(_label("CRATER CREW", 22, INK, true))
-	brand.add_child(_label("THE LOCAL ARTILLERY CLUB", 10, MUTED, true))
+	brand.add_child(_label("CRATER CREW", 21, CHALK if in_battle else INK, true))
+	brand.add_child(_label("THE LOCAL ARTILLERY CLUB", 10, DIM if in_battle else MUTED, true))
 	header.add_child(brand)
 	var fill := Control.new()
 	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(fill)
-	var network_badge := _label("●  LAN ONLY  /  GOOD COMPANY", 12, Color("698877"), true)
+	var network_badge := _label("●  CONNECTED BY LAN" if in_battle else "●  LOCAL PLAY. GOOD COMPANY.", 11, DIM if in_battle else Color("698877"), true)
 	network_badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	header.add_child(network_badge)
-	header.add_child(_button("Settings", _show_settings))
+	var settings_button := _button("Settings", _show_settings)
+	header.add_child(settings_button)
+	if in_battle:
+		_dark_button(settings_button)
 	if next in ["lobby", "battle", "results"]:
-		header.add_child(_button("Leave", _confirm_leave))
+		var leave_button := _button("Leave", _confirm_leave)
+		header.add_child(leave_button)
+		if in_battle:
+			_dark_button(leave_button)
 
 func _menu_layout(title: String, subtitle: String) -> VBoxContainer:
 	var body := HBoxContainer.new()
@@ -212,8 +233,8 @@ func _menu_layout(title: String, subtitle: String) -> VBoxContainer:
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left.size_flags_stretch_ratio = 0.78
 	body.add_child(left)
-	left.add_child(_label("A LITTLE FRIENDLY DESTRUCTION", 11, Color("aa7248"), true))
-	left.add_child(_label(title, 57, INK, true))
+	left.add_child(_label("THE HIGHLANDS  /  FIELD NO. 01", 11, Color("ae703e"), true))
+	left.add_child(_label(title, 57 if screen == "menu" else 52, INK, true))
 	var description := _label(subtitle, 18, MUTED)
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	left.add_child(description)
@@ -224,7 +245,11 @@ func _menu_layout(title: String, subtitle: String) -> VBoxContainer:
 	body.add_child(right)
 	var scene_panel := PanelContainer.new()
 	scene_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scene_panel.add_theme_stylebox_override("panel", _style(Color("dceadd"), 24))
+	var frame := _style(Color("e0e2d0"), 20, Color("cdd6c3"))
+	frame.shadow_color = Color(0.10, 0.21, 0.19, 0.10)
+	frame.shadow_size = 14
+	frame.shadow_offset = Vector2(0, 8)
+	scene_panel.add_theme_stylebox_override("panel", frame)
 	right.add_child(scene_panel)
 	arena = Arena.new()
 	arena.showcase = true
@@ -237,7 +262,7 @@ func _menu_layout(title: String, subtitle: String) -> VBoxContainer:
 	var caption_left := _label("01 / THE HIGHLANDS", 12, INK, true)
 	caption_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	caption.add_child(caption_left)
-	caption.add_child(_label("SMALL TANKS. BIG GRUDGES.", 11, MUTED, true))
+	caption.add_child(_label("A GOOD PLACE TO MAKE A MESS.", 11, MUTED, true))
 	var footer := _label("2–4 FRIENDS     /     10 SHOTS EACH     /     ONE VERY DIFFERENT LANDSCAPE", 11, MUTED, true)
 	footer.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	footer.offset_left = 52
@@ -385,87 +410,120 @@ func _toggle_ready() -> void:
 			Session.set_ready(not player.get("ready", false))
 			return
 
+func _dark_button(button: Button) -> void:
+	button.add_theme_stylebox_override("normal", _style(PANEL, 9, Color("3a5258")))
+	button.add_theme_stylebox_override("hover", _style(Color("2b4850"), 9, Color("748e8e")))
+	button.add_theme_stylebox_override("pressed", _style(Color("385951"), 9))
+	button.add_theme_stylebox_override("disabled", _style(Color("1d333c"), 9))
+	for color_name in ["font_color", "font_hover_color", "font_pressed_color"]:
+		button.add_theme_color_override(color_name, CHALK)
+	button.add_theme_color_override("font_disabled_color", DIM)
+	button.add_theme_font_size_override("font_size", 13)
+
+func _meter(width: float, maximum: float, tint: Color) -> ProgressBar:
+	var bar := ProgressBar.new()
+	bar.custom_minimum_size = Vector2(width, 5)
+	bar.max_value = maximum
+	bar.show_percentage = false
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.add_theme_stylebox_override("background", _style(Color("344e54"), 3))
+	bar.add_theme_stylebox_override("fill", _style(tint, 3))
+	return bar
+
 func _show_battle() -> void:
 	_clear_screen("battle")
 	last_turn = -1
 	arena = Arena.new()
 	arena.reduced_shake = reduced_shake
 	arena.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	arena.offset_top = 168
-	arena.offset_bottom = -202
+	arena.offset_top = 162
+	arena.offset_bottom = -224
 	root.add_child(arena)
 	arena.impact.connect(func() -> void: _sound("explosion"))
 	var match_bar := HBoxContainer.new()
 	match_bar.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	match_bar.offset_left = 36
-	match_bar.offset_right = -36
-	match_bar.offset_top = 96
-	match_bar.offset_bottom = 159
+	match_bar.offset_left = 30
+	match_bar.offset_right = -30
+	match_bar.offset_top = 83
+	match_bar.offset_bottom = 151
+	match_bar.add_theme_constant_override("separation", 20)
 	root.add_child(match_bar)
 	var round_group := VBoxContainer.new()
-	round_group.custom_minimum_size.x = 122
+	round_group.custom_minimum_size.x = 107
 	round_group.add_theme_constant_override("separation", 0)
-	round_group.add_child(_label("ROUND", 10, MUTED, true))
-	round_label = _label("01 / 10", 27, INK, true)
+	round_group.add_child(_label("ROUND", 10, DIM, true))
+	round_label = _label("01 / 10", 29, CHALK, true)
 	round_group.add_child(round_label)
 	match_bar.add_child(round_group)
 	score_row = HBoxContainer.new()
 	score_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	score_row.add_theme_constant_override("separation", 10)
 	match_bar.add_child(score_row)
 	var wind_group := VBoxContainer.new()
-	wind_group.custom_minimum_size.x = 130
-	wind_group.add_theme_constant_override("separation", 0)
-	wind_group.add_child(_label("WIND", 10, MUTED, true))
-	wind_label = _label("→  12", 27, INK, true)
+	wind_group.custom_minimum_size.x = 112
+	wind_group.add_theme_constant_override("separation", 1)
+	wind_group.add_child(_label("WIND", 10, DIM, true))
+	wind_label = _label("→  12", 25, CHALK, true)
 	wind_group.add_child(wind_label)
+	wind_meter = _meter(104, 25, Color("9bc7b7"))
+	wind_group.add_child(wind_meter)
 	match_bar.add_child(wind_group)
 	var dock := PanelContainer.new()
 	dock.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	dock.offset_top = -202
-	dock.add_theme_stylebox_override("panel", _style(CREAM, 0))
+	dock.offset_top = -224
+	var dock_style := _style(NAVY, 0)
+	dock_style.border_color = Color("4b6768")
+	dock_style.border_width_top = 2
+	dock_style.content_margin_left = 24
+	dock_style.content_margin_right = 24
+	dock_style.content_margin_top = 15
+	dock.add_theme_stylebox_override("panel", dock_style)
 	root.add_child(dock)
 	var content := VBoxContainer.new()
-	content.add_theme_constant_override("separation", 9)
+	content.add_theme_constant_override("separation", 10)
 	dock.add_child(content)
 	var heading := HBoxContainer.new()
 	content.add_child(heading)
-	turn_label = _label("YOUR TURN. MAKE IT COUNT.", 13, INK, true)
+	turn_label = _label("●  YOUR TURN", 14, AMBER, true)
 	turn_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	heading.add_child(turn_label)
-	status = _label("", 12, Color("aa7248"))
-	heading.add_child(status)
+	next_label = _label("", 11, DIM, true)
+	heading.add_child(next_label)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 22)
+	row.add_theme_constant_override("separation", 20)
 	content.add_child(row)
 	var armory := VBoxContainer.new()
 	armory.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	armory.size_flags_stretch_ratio = 1.2
+	armory.add_theme_constant_override("separation", 8)
 	row.add_child(armory)
 	var weapons := HBoxContainer.new()
 	weapons.add_theme_constant_override("separation", 7)
 	armory.add_child(weapons)
 	for i in range(6):
 		var index := i
-		var button := _button(WEAPON_NAMES[i], func() -> void: _select_weapon(index))
-		button.custom_minimum_size = Vector2(80, 64)
+		var button := WeaponCard.new()
+		button.slot = i
+		button.weapon_name = WEAPON_NAMES[i]
+		button.regular_font = font
+		button.title_font = bold
+		button.illustration = load("res://assets/weapons/%s.svg" % WEAPON_IDS[i])
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.add_theme_font_size_override("font_size", 12)
-		button.add_theme_constant_override("icon_max_width", 30)
-		button.icon = load("res://assets/weapons/%s.svg" % WEAPON_IDS[i])
-		button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		button.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-		button.expand_icon = true
 		button.tooltip_text = "%d · %s" % [i + 1, WEAPON_HINTS[i]]
+		button.pressed.connect(func() -> void:
+			_sound("click")
+			_select_weapon(index))
 		weapons.add_child(button)
 		weapon_buttons.append(button)
-	weapon_hint = _label(WEAPON_HINTS[0], 11, MUTED)
+	weapon_hint = _label(WEAPON_HINTS[0], 12, DIM)
+	weapon_hint.clip_text = true
 	armory.add_child(weapon_hint)
 	var aim_box := VBoxContainer.new()
-	aim_box.custom_minimum_size.x = 238
+	aim_box.custom_minimum_size.x = 206
+	aim_box.add_theme_constant_override("separation", 3)
 	row.add_child(aim_box)
 	angle_slider = _make_slider(aim_box, "ANGLE", 0, 180, angle)
 	angle_value = aim_box.get_child(0).get_child(1)
-	power_slider = _make_slider(aim_box, "POWER", 1, 100, power)
+	power_slider = _make_slider(aim_box, "POWER", 5, 100, power)
 	power_value = aim_box.get_child(2).get_child(1)
 	angle_slider.value_changed.connect(func(value: float) -> void:
 		angle = value
@@ -475,53 +533,104 @@ func _show_battle() -> void:
 		power = value
 		power_value.text = "%d%%" % value)
 	var actions := VBoxContainer.new()
-	actions.custom_minimum_size.x = 189
+	actions.custom_minimum_size.x = 172
+	actions.add_theme_constant_override("separation", 8)
 	row.add_child(actions)
-	fire_button = _button("FIRE   ↗", _fire, true)
+	fire_button = _button("FIRE  ↗", _fire, true)
 	fire_button.custom_minimum_size.y = 59
-	fire_button.add_theme_font_size_override("font_size", 22)
+	fire_button.add_theme_font_size_override("font_size", 23)
+	fire_button.add_theme_stylebox_override("disabled", _style(Color("32494b"), 12))
+	fire_button.add_theme_color_override("font_disabled_color", Color("99b0ab"))
 	actions.add_child(fire_button)
 	var drive := HBoxContainer.new()
-	drive.add_theme_constant_override("separation", 6)
+	drive.add_theme_constant_override("separation", 7)
 	actions.add_child(drive)
-	var left := _button("A  ←", func() -> void: pass)
-	var right := _button("→  D", func() -> void: pass)
-	left.custom_minimum_size.y = 32
-	right.custom_minimum_size.y = 32
-	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left.button_down.connect(func() -> void: drive_direction = -1)
-	left.button_up.connect(func() -> void: drive_direction = 0)
-	right.button_down.connect(func() -> void: drive_direction = 1)
-	right.button_up.connect(func() -> void: drive_direction = 0)
-	drive.add_child(left)
-	drive.add_child(right)
+	for direction in [-1, 1]:
+		var button := _button("A  ←" if direction == -1 else "→  D", func() -> void: pass)
+		button.custom_minimum_size.y = 32
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_dark_button(button)
+		button.button_down.connect(func() -> void: drive_direction = direction)
+		button.button_up.connect(func() -> void: drive_direction = 0)
+		drive.add_child(button)
+		drive_buttons.append(button)
 	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 14)
 	content.add_child(foot)
-	fuel_label = _label("DRIVE  80 / 80", 11, MUTED, true)
+	fuel_label = _label("DRIVE  80 / 80", 11, CHALK, true)
 	foot.add_child(fuel_label)
-	var hint := _label("A / D  drive     ·     ← / →  angle     ·     ↑ / ↓  power     ·     1–6  weapon     ·     SPACE  fire", 11, MUTED)
-	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	foot.add_child(hint)
+	var fuel_center := CenterContainer.new()
+	fuel_center.add_child(_spacer(1))
+	fuel_bar = _meter(90, 80, Color("a3c88d"))
+	fuel_center.add_child(fuel_bar)
+	foot.add_child(fuel_center)
+	status = _label("", 11, AMBER)
+	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	status.clip_text = true
+	foot.add_child(status)
+	foot.add_child(_label("← →  aim     ↑ ↓  power     1–6  arsenal     SPACE  fire", 11, DIM))
 	_refresh_battle()
 
 func _make_slider(parent: VBoxContainer, caption: String, minimum: float, maximum: float, value: float) -> HSlider:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
 	parent.add_child(row)
-	var text := _label(caption, 10, MUTED, true)
+	var text := _label(caption, 10, DIM, true)
 	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(text)
-	row.add_child(_label("%d%s" % [value, "°" if caption == "ANGLE" else "%"], 13, INK, true))
+	row.add_child(_label("%d%s" % [value, "°" if caption == "ANGLE" else "%"], 23, CHALK, true))
 	var slider := HSlider.new()
 	slider.min_value = minimum
 	slider.max_value = maximum
 	slider.value = value
 	slider.step = 1
-	slider.custom_minimum_size.y = 12
+	slider.custom_minimum_size.y = 16
+	slider.add_theme_stylebox_override("slider", _style(Color("354f55"), 3))
+	slider.add_theme_stylebox_override("grabber_area", _style(AMBER, 3))
+	slider.add_theme_stylebox_override("grabber_area_highlight", _style(Color("ffe0a4"), 3))
 	parent.add_child(slider)
 	return slider
+
+func _refresh_scores(data: Dictionary) -> void:
+	var entries: Array = []
+	for player in data.get("players", []):
+		entries.append([player.id, player.name, player.score, player.ammo, player.get("retired", false)])
+	var signature := str([data.get("active_id"), entries])
+	if signature == score_signature:
+		return
+	score_signature = signature
+	for child in score_row.get_children():
+		score_row.remove_child(child)
+		child.queue_free()
+	for player in data.get("players", []):
+		var current: bool = int(player.id) == int(data.get("active_id", -1))
+		var color: Color = Arena.COLORS[int(player.color) % 4]
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var card_style := _style(Color("2b4147") if current else PANEL, 10, color if current else Color("314a52"), 1)
+		card_style.border_width_bottom = 3 if current else 1
+		card_style.content_margin_top = 7
+		card_style.content_margin_bottom = 7
+		card_style.content_margin_left = 12
+		card_style.content_margin_right = 12
+		card.add_theme_stylebox_override("panel", card_style)
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 9)
+		card.add_child(line)
+		line.add_child(_label("●", 14, color))
+		var info := VBoxContainer.new()
+		info.add_theme_constant_override("separation", 0)
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.add_child(info)
+		var name_tag := _label(str(player.name).left(13), 13, CHALK, true)
+		name_tag.clip_text = true
+		info.add_child(name_tag)
+		var shots := 0
+		for count in player.ammo:
+			shots += int(count)
+		info.add_child(_label(("YOU  ·  " if int(player.id) == Session.local_player_id else "") + ("RETIRED" if player.get("retired", false) else "%d SHOTS LEFT" % shots), 9, DIM, true))
+		line.add_child(_label("—" if player.get("retired", false) else str(player.score), 28, CHALK, true))
+		score_row.add_child(card)
 
 func _refresh_battle() -> void:
 	if screen != "battle" or Session.state.is_empty():
@@ -533,33 +642,28 @@ func _refresh_battle() -> void:
 	round_label.text = "%02d / 10" % mini(int(data.get("round", 1)), 10)
 	var wind: float = data.get("wind", 0.0)
 	wind_label.text = ("→  " if wind >= 0 else "←  ") + "%02d" % abs(wind)
-	for child in score_row.get_children():
-		score_row.remove_child(child)
-		child.queue_free()
-	for player in data.get("players", []):
-		var card := PanelContainer.new()
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var current: bool = int(player.id) == int(data.get("active_id", -1))
-		card.add_theme_stylebox_override("panel", _style(Color("e7eadb") if current else Color("f0efe3"), 10, Arena.COLORS[int(player.color) % 4] if current else Color.TRANSPARENT, 2))
-		var line := HBoxContainer.new()
-		line.add_theme_constant_override("separation", 8)
-		card.add_child(line)
-		line.add_child(_label("●", 14, Arena.COLORS[int(player.color) % 4]))
-		var name_tag := _label(str(player.name).left(13), 12, INK, true)
-		name_tag.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		line.add_child(name_tag)
-		line.add_child(_label("OUT" if player.get("retired", false) else str(player.score), 21, INK, true))
-		score_row.add_child(card)
+	wind_meter.value = absf(wind)
+	_refresh_scores(data)
 	var active_name := "The crew"
 	for player in data.get("players", []):
 		if int(player.id) == int(data.get("active_id", -1)):
 			active_name = str(player.name)
 	if Session.paused:
-		turn_label.text = "HOLDING THE LINE. WAITING FOR A RECONNECT…"
+		turn_label.text = "●  MATCH PAUSED  /  RECONNECTING"
+	elif own.get("settling", false) and int(data.get("active_id", -1)) == Session.local_player_id:
+		turn_label.text = "●  LANDING  /  HOLD YOUR FIRE"
 	elif data.get("phase", "") == "resolving":
-		turn_label.text = "SHOT AWAY. LET’S SEE WHERE IT LANDS."
+		turn_label.text = "●  SHOT IN FLIGHT"
 	else:
-		turn_label.text = "YOUR TURN. MAKE IT COUNT." if active else active_name.to_upper() + " IS LINING UP A SHOT."
+		turn_label.text = "●  YOUR TURN  /  MAKE IT COUNT" if active else "●  " + active_name.to_upper() + " IS AIMING"
+	turn_label.add_theme_color_override("font_color", AMBER if active else CHALK)
+	var order: Array = data.get("order", [])
+	var names := PackedStringArray()
+	for id in order:
+		for player in data.get("players", []):
+			if int(player.id) == int(id) and not player.get("retired", false):
+				names.append(str(player.name).left(10))
+	next_label.text = "TURN ORDER  ·  " + "  /  ".join(names)
 	if not own.is_empty():
 		if last_turn != int(data.get("turn_id", 0)):
 			last_turn = int(data.get("turn_id", 0))
@@ -578,15 +682,22 @@ func _refresh_battle() -> void:
 					selected_weapon = i
 					break
 		for i in range(6):
-			weapon_buttons[i].text = "%s ×%d" % [WEAPON_NAMES[i], ammo[i]]
-			weapon_buttons[i].disabled = not active or int(ammo[i]) <= 0
-			weapon_buttons[i].add_theme_stylebox_override("normal", _style(Color("dce7cc") if i == selected_weapon else Color("e9eadc"), 10, INK if i == selected_weapon else Color.TRANSPARENT, 2))
+			weapon_buttons[i].update_inventory(int(ammo[i]), i == selected_weapon, active)
 		fuel_label.text = "DRIVE  %02d / 80" % ceil(float(own.get("fuel", 0)))
+		fuel_bar.value = float(own.get("fuel", 0))
 	weapon_hint.text = WEAPON_HINTS[selected_weapon]
-	fire_button.disabled = not active
+	for button in drive_buttons:
+		button.disabled = not active or float(own.get("fuel", 0)) <= 0
+	_update_fire_state()
 	angle_slider.editable = active
 	power_slider.editable = active
 	_update_local_turret()
+
+func _update_fire_state() -> void:
+	if not is_instance_valid(fire_button) or screen != "battle":
+		return
+	var driving := drive_direction != 0 or Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_D)
+	fire_button.disabled = not _can_act() or driving or move_clock < 0.10
 
 func _select_weapon(index: int) -> void:
 	selected_weapon = index
@@ -599,7 +710,7 @@ func _local_player() -> Dictionary:
 	return {}
 
 func _can_act() -> bool:
-	return Session.state.get("phase", "") == "aiming" and int(Session.state.get("active_id", -1)) == Session.local_player_id and not Session.paused
+	return Session.state.get("phase", "") == "aiming" and int(Session.state.get("active_id", -1)) == Session.local_player_id and not Session.paused and not _local_player().get("settling", false)
 
 func _update_local_turret() -> void:
 	if is_instance_valid(arena) and _can_act():
@@ -608,7 +719,7 @@ func _update_local_turret() -> void:
 				player.angle = angle
 
 func _fire() -> void:
-	if not _can_act() or drive_direction != 0 or Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_D):
+	if is_instance_valid(settings_panel) or not _can_act() or drive_direction != 0 or Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_D):
 		return
 	Session.request_fire(selected_weapon, angle, power)
 
@@ -637,6 +748,7 @@ func _on_shot(playback: Dictionary) -> void:
 func _on_status(message: String) -> void:
 	if is_instance_valid(status):
 		status.text = message
+		status.tooltip_text = message
 
 func _on_session_ended(reason: String) -> void:
 	discovery.stop_host()
@@ -736,7 +848,7 @@ func _process(delta: float) -> void:
 		Session.request_move(signi(direction) * 4.0)
 		move_clock = 0.0
 
-func _unhandled_key_input(event: InputEvent) -> void:
+func _input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed:
 		return
 	if event.keycode == KEY_F11:
@@ -745,8 +857,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	if event.keycode == KEY_ESCAPE:
 		if is_instance_valid(settings_panel):
-			settings_panel.queue_free()
-			settings_panel = null
+			_close_settings()
 		else:
 			_show_settings()
 		get_viewport().set_input_as_handled()
@@ -770,6 +881,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func _show_settings() -> void:
 	if is_instance_valid(settings_panel):
 		return
+	settings_shade = ColorRect.new()
+	settings_shade.color = Color(0.1, 0.2, 0.18, 0.35)
+	settings_shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(settings_shade)
 	settings_panel = PanelContainer.new()
 	settings_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	settings_panel.offset_left = -225
@@ -808,9 +923,15 @@ func _show_settings() -> void:
 	full_toggle.toggled.connect(_set_fullscreen)
 	box.add_child(full_toggle)
 	box.add_child(_label("Settings stay on this computer.\nThe LAN match continues while this is open.", 13, MUTED))
-	box.add_child(_button("Done", func() -> void:
+	box.add_child(_button("Done", _close_settings, true))
+
+func _close_settings() -> void:
+	if is_instance_valid(settings_panel):
 		settings_panel.queue_free()
-		settings_panel = null, true))
+	if is_instance_valid(settings_shade):
+		settings_shade.queue_free()
+	settings_panel = null
+	settings_shade = null
 
 func _confirm_leave() -> void:
 	var dialog := ConfirmationDialog.new()
@@ -903,4 +1024,10 @@ func _handle_preview() -> void:
 		var image := get_viewport().get_texture().get_image()
 		var error := image.save_png(capture)
 		print("Screenshot: ", capture, " (", error, ")")
+		for child in get_children():
+			if child is AudioStreamPlayer:
+				child.stop()
+				child.queue_free()
+		await get_tree().process_frame
+		await get_tree().process_frame
 		get_tree().quit(error)

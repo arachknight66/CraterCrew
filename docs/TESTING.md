@@ -2,14 +2,28 @@
 
 Automated tests and single-machine sessions cannot establish physical LAN or native Windows compatibility. Record the commands, Godot version, operating systems, and outcomes for each release. Do not mark a check complete unless it was actually run.
 
+Native Windows execution and physical Windows/Linux LAN verification have **not been performed** in the current Linux development environment.
+
 ## Automated checks
 
 ```sh
 ./.tools/godot --headless --path . --script tests/test_simulation.gd
 python3 tools/test_network.py --godot .tools/godot
+XDG_DATA_HOME="$(mktemp -d)" ./.tools/godot --headless --path . --script tests/test_ui.gd
 ```
 
 The simulation runner exits nonzero if a check fails. The network harness starts independent processes and compares authoritative results. Its default suite covers complete two-, three-, and four-player matches, plus two-player reconnection and rematch scenarios. Optional selection: `--players 2 3 4 --scenarios match reconnect rematch`. Test-only accelerated playback does not change production match timing.
+
+The UI smoke test uses the actual controls and input events; its second player is a local fixture, while transport is exercised by the separate network harness. The temporary `XDG_DATA_HOME` preserves your normal saved preferences.
+
+For reproducible graphical inspection at an exact pixel size, run on a machine with a display:
+
+```sh
+mkdir -p test-results
+./.tools/godot --path . --script tools/capture.gd -- --size=1920x1080 --preview=battle --capture="$PWD/test-results/battle.png"
+```
+
+Preview values are `menu`, `lobby`, `battle`, `results`, and `shot`. These use local presentation fixtures. Test results and capture tools are excluded from release packages.
 
 ## Simulation acceptance
 
