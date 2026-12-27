@@ -47,7 +47,7 @@ The game uses **UDP 24570** for ENet gameplay and **UDP 24571** for LAN discover
 
 If the room list is empty, try direct IP entry. Discovery broadcasts may be filtered even when direct connections work. Use the host's address on the shared LAN, usually beginning with `192.168.`, `10.`, or `172.16–31.`; do not use `127.0.0.1` from another computer. A VPN, virtual network adapter, or multiple active connections can make several host addresses appear.
 
-If direct entry also fails, check both computers' firewall rules and ensure the router's **AP/client isolation** is disabled. Guest Wi-Fi commonly prevents devices from talking to each other. School, hotel, office, and mobile hotspot networks may apply similar restrictions. Try a normal home network or a wired switch. Only one host can bind port 24570 on a given computer. A full room, a game already in progress, and mismatched protocol versions are rejected.
+If direct entry also fails, check both computers' firewall rules and ensure the router's **AP/client isolation** is disabled. Guest Wi-Fi commonly prevents devices from talking to each other. School, hotel, office, and mobile hotspot networks may apply similar restrictions. Try a normal home network or a wired switch. Only one host can bind port 24570 on a given computer. A full room, a game already in progress, and mismatched protocol versions are rejected with a message that says which one applies.
 
 ## Run from source
 

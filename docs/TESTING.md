@@ -12,7 +12,7 @@ python3 tools/test_network.py --godot .tools/godot
 XDG_DATA_HOME="$(mktemp -d)" ./.tools/godot --headless --path . --script tests/test_ui.gd
 ```
 
-The simulation runner exits nonzero if a check fails. The network harness starts independent processes and compares authoritative results. Its default suite covers complete two-, three-, and four-player matches, plus two-player reconnection and rematch scenarios. Optional selection: `--players 2 3 4 --scenarios match reconnect rematch`. Test-only accelerated playback does not change production match timing.
+The simulation runner exits nonzero if a check fails. The network harness starts independent processes and compares authoritative results. Its default suite covers complete two-, three-, and four-player matches, plus two-player reconnection, seat takeover (the client notices a drop before the host) and rematch scenarios. Optional selection: `--players 2 3 4 --scenarios match reconnect rematch`. Test-only accelerated playback does not change production match timing.
 
 The UI smoke test uses the actual controls and input events; its second player is a local fixture, while transport is exercised by the separate network harness. The temporary `XDG_DATA_HOME` preserves your normal saved preferences.
 
@@ -48,6 +48,8 @@ Preview values are `menu`, `lobby`, `battle`, `results`, and `shot`. These use l
 
 - Inspect both **1280×720** and **1920×1080** windows, including menus, room discovery, ready lobby, every battle HUD control, result screen, and settings. Check labels, text contrast, and that controls remain inside the window.
 - Verify A/D driving, keyboard aiming/power, Space fire, mouse controls, disabled fire while waiting, preserved angle/power, and the previous-shot trail.
+- Hit a tank and confirm it flashes, flattens away from the blast, rebounds taller and settles, with its tracks staying on the ground and its name label undistorted. Check each scatter hit adds its own kick.
+- After driving with the mouse, confirm FIRE becomes available again without any other input.
 - Check layered scenery, tank placement after terrain damage, all six weapon icons, projectile and explosion playback, modest shake, reduced-shake settings, and each audio effect.
 - Test volume endpoints and fullscreen switching. Confirm leaving a screen does not leave projectile playback or sound looping.
 - Start the exported Linux build from a directory outside the source tree, with `.godot/` and `.tools/` unavailable. Repeat with the Windows build on native Windows. The portable package must contain everything needed to play.

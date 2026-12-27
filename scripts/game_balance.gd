@@ -1,8 +1,6 @@
 class_name GameBalance
 extends Resource
 
-@export var world_width: int = 1600
-@export var world_height: int = 780
 @export var terrain_floor: float = 750.0
 @export var rounds: int = 10
 @export var movement_per_turn: float = 80.0

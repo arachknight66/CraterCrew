@@ -101,7 +101,7 @@ def run_match(godot: str, players: int, scenario: str, timeout: float) -> None:
                     assert result["physics_snapshots_verified"] == expected_shots, result
                     assert result["movement_timelines_verified"] > 0, result
                     assert result["playback_digests"] == host["playback_digests"], "Peers disagree on shot physics playback"
-            if scenario == "reconnect":
+            if scenario in ("reconnect", "takeover"):
                 assert results[1]["reconnected"], "Reconnect scenario did not disconnect"
             if scenario == "rematch":
                 assert all(result["rematch_completed"] for result in results)
@@ -131,8 +131,8 @@ def main() -> None:
     parser.add_argument("--godot", default=os.environ.get("GODOT", str(ROOT / ".tools/godot")))
     parser.add_argument("--players", type=int, nargs="+", default=[2, 3, 4], choices=[2, 3, 4])
     parser.add_argument("--timeout", type=float, default=75)
-    parser.add_argument("--scenarios", nargs="+", default=["match", "reconnect", "rematch", "leave", "host_exit", "protocol", "expiry", "results_disconnect", "full", "running", "settling"],
-                        choices=["match", "reconnect", "rematch", "leave", "host_exit", "protocol", "expiry", "results_disconnect", "full", "running", "settling"])
+    parser.add_argument("--scenarios", nargs="+", default=["match", "reconnect", "takeover", "rematch", "leave", "host_exit", "protocol", "expiry", "results_disconnect", "full", "running", "settling"],
+                        choices=["match", "reconnect", "takeover", "rematch", "leave", "host_exit", "protocol", "expiry", "results_disconnect", "full", "running", "settling"])
     args = parser.parse_args()
     for players in args.players:
         for scenario in args.scenarios:

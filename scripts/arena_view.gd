@@ -28,6 +28,15 @@ var _committed := false
 var _firing_id := -1
 signal impact
 
+# Damage squash: the hull rings like an underdamped spring struck by an impulse.
+const SQUASH_FREQUENCY := 22.0
+const SQUASH_DAMPING := 6.5
+const SQUASH_DEPTH := 0.38
+const SQUASH_LEAN := 0.30
+const SQUASH_SECONDS := 0.8
+const HIT_FLASH_SECONDS := 0.16
+const FULL_SQUASH_POINTS := 75.0
+
 func _ready() -> void:
 	clip_contents = true
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -329,6 +338,37 @@ func _draw_grass_run(points: PackedVector2Array) -> void:
 		top[i].y -= 3.0
 	draw_polyline(top, Color("bacb89"), 3.0, true)
 
+## Normalised impulse response: 0 at contact, 1 at full compression, then a decaying rebound.
+static func squash_wave(age: float) -> float:
+	if age <= 0.0 or age >= SQUASH_SECONDS:
+		return 0.0
+	var peak_time := atan(SQUASH_FREQUENCY / SQUASH_DAMPING) / SQUASH_FREQUENCY
+	var peak := exp(-SQUASH_DAMPING * peak_time) * sin(SQUASH_FREQUENCY * peak_time)
+	return exp(-SQUASH_DAMPING * age) * sin(SQUASH_FREQUENCY * age) / peak
+
+## Area-preserving squash and lean about the tank's ground contact, in hull space.
+static func squash_transform(compression: float, lean: float) -> Transform2D:
+	var height := clampf(1.0 - compression, 0.55, 1.3)
+	return Transform2D(Vector2(1.0 / height, 0.0), Vector2(-lean * height, height), Vector2.ZERO)
+
+## Sums every blast that scored on this tank, so each scatter hit adds its own kick.
+func _damage_pose(id: int, position: Vector2) -> Dictionary:
+	var compression := 0.0
+	var lean := 0.0
+	var flash := 0.0
+	for blast in playback.get("explosions", []):
+		var damage := absf(float(blast.get("points", {}).get(id, 0)))
+		var age := elapsed - float(blast.time)
+		if damage <= 0.0 or age < 0.0 or age >= SQUASH_SECONDS:
+			continue
+		var strength := lerpf(0.35, 1.0, minf(1.0, damage / FULL_SQUASH_POINTS))
+		var wave := squash_wave(age) * strength
+		var push := clampf((position.x - float(blast.position.x)) / 30.0, -1.0, 1.0)
+		compression += wave * SQUASH_DEPTH
+		lean += wave * SQUASH_LEAN * push
+		flash = maxf(flash, strength * (1.0 - age / HIT_FLASH_SECONDS))
+	return {"compression": compression, "lean": clampf(lean, -0.45, 0.45), "flash": clampf(flash, 0.0, 1.0)}
+
 func _draw_tank(player: Dictionary) -> void:
 	var p: Vector2 = visual_positions.get(player.id, Vector2(player.x, player.y))
 	var tilt: float = float(visual_angles.get(player.id, player.get("body_angle", 0.0)))
@@ -339,9 +379,15 @@ func _draw_tank(player: Dictionary) -> void:
 	if not playback.is_empty() and _firing_id == int(player.id) and elapsed < 0.27:
 		recoil = sin(minf(1.0, elapsed / 0.27) * PI) * 5.0
 	var hull_position := p - Vector2(direction.x * recoil * 0.3, 0)
+	var damage := _damage_pose(int(player.id), p)
+	color = color.lerp(Color("fff1c4"), float(damage.flash) * 0.85)
+	# Squash along the hull's own axes, anchored where the tracks meet the ground.
+	var view := Transform2D(0.0, world_scale, 0.0, world_offset)
+	var body := Transform2D(tilt, hull_position)
+	var squash := body * squash_transform(damage.compression, damage.lean) * body.affine_inverse()
 	draw_set_transform(world_offset + p * world_scale, 0.0, world_scale)
 	_box(Rect2(-29, -2, 58, 7), Color(0.04, 0.10, 0.13, 0.22), 5)
-	draw_set_transform(world_offset + hull_position * world_scale, tilt, world_scale)
+	draw_set_transform_matrix(view * squash * body)
 	_box(Rect2(-27, -16, 54, 17), Color("142d36"), 8)
 	_box(Rect2(-25, -14, 50, 12), Color("426068"), 6)
 	for i in range(6):
@@ -365,7 +411,7 @@ func _draw_tank(player: Dictionary) -> void:
 	_box(Rect2(-24, -25, 5, 4), Color("b4c3b3"), 1)
 	# Chassis follows the slope; the gun remains at the authoritative world angle.
 	var pivot := hull_position + Vector2(0, -24).rotated(tilt)
-	draw_set_transform(world_offset, 0.0, world_scale)
+	draw_set_transform_matrix(view * squash)
 	var breech := pivot - direction * recoil
 	var tip := pivot + direction * (32.0 - recoil)
 	draw_line(breech, tip, INK, 10, true)

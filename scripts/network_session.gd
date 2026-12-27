@@ -10,6 +10,10 @@ const Simulation = preload("res://scripts/game_simulation.gd")
 const PROTOCOL := 2
 const GAME_PORT := 24570
 const RECONNECT_MS := 30000
+const MAX_PLAYERS := 4
+# Spare connections let the host explain a rejection and accept a returning player
+# whose old connection has not timed out yet.
+const MAX_CONNECTIONS := 8
 const MOVE_LOCK_MS := 80
 
 var state: Dictionary = {}
@@ -54,7 +58,7 @@ func _ready() -> void:
 func host_game(player_name: String, port: int = GAME_PORT) -> Error:
 	_reset()
 	var peer := ENetMultiplayerPeer.new()
-	var error := peer.create_server(port, 3)
+	var error := peer.create_server(port, MAX_CONNECTIONS)
 	if error != OK:
 		_set_status("Could not host on UDP port %d. It may already be in use." % port)
 		return error
@@ -103,6 +107,8 @@ func _close_departing_peer(peer: MultiplayerPeer) -> void:
 		if peer.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
 			break
 		peer.poll()
+		if peer.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
+			break
 		if peer is ENetMultiplayerPeer and peer.host != null:
 			peer.host.flush()
 	peer.close()
@@ -198,10 +204,14 @@ func _hello(protocol: int, player_name: String, token: String) -> void:
 	if not token.is_empty() and _tokens.has(token):
 		player_id = int(_tokens[token])
 		var player := _roster_player(player_id)
-		if player.is_empty() or player.connected or not _deadlines.has(player_id):
+		if player.is_empty() or (not player.connected and not _deadlines.has(player_id)):
 			_reject_peer(peer_id, "This seat is no longer available.")
 			return
-		if Time.get_ticks_msec() > int(_deadlines[player_id]):
+		if player.connected:
+			# The client noticed the drop first. Its secret token proves the seat is
+			# theirs, so replace the stale connection instead of rejecting them.
+			_release_stale_peer(player_id)
+		elif Time.get_ticks_msec() > int(_deadlines[player_id]):
 			_reject_peer(peer_id, "The reconnect window has expired.")
 			return
 		player.connected = true
@@ -210,8 +220,11 @@ func _hello(protocol: int, player_name: String, token: String) -> void:
 		if not token.is_empty():
 			_reject_peer(peer_id, "Your previous game has ended.")
 			return
-		if state.get("phase") != "lobby" or roster.size() >= 4:
-			_reject_peer(peer_id, "This game is full or already in progress.")
+		if state.get("phase") != "lobby":
+			_reject_peer(peer_id, "This game is already in progress.")
+			return
+		if roster.size() >= MAX_PLAYERS:
+			_reject_peer(peer_id, "This game is full.")
 			return
 		player_id = _next_player_id
 		_next_player_id += 1
@@ -226,6 +239,15 @@ func _hello(protocol: int, player_name: String, token: String) -> void:
 	_publish()
 	if state.get("phase") == "resolving" and not _pending_final.is_empty():
 		_notice.rpc_id(peer_id, "Reconnected. The current shot is finishing.")
+
+
+func _release_stale_peer(player_id: int) -> void:
+	for old_peer in _peer_players.keys():
+		if int(_peer_players[old_peer]) == player_id:
+			# Forget the mapping first so the disconnect signal does not pause the match.
+			_peer_players.erase(old_peer)
+			if multiplayer.get_peers().has(old_peer):
+				multiplayer.disconnect_peer(old_peer)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -349,6 +371,9 @@ func _finish_settling(id: int, duration: float) -> void:
 	var tank := _tank(id)
 	if not tank.is_empty():
 		tank["settling"] = false
+		# On a busy machine this frame timer can finish a few milliseconds before the
+		# wall-clock lock. Release both together, or a shot fired on landing is ignored.
+		_fire_after_move_ms = 0
 		_publish()
 
 
@@ -480,7 +505,9 @@ func _expire_players() -> void:
 			_set_status("Waiting for disconnected players to reconnect…")
 		else:
 			_set_status("Disconnected player retired. Play resumes.")
-		_publish()
+		# The departed player may have been the only one who had not voted.
+		if not _start_agreed_rematch():
+			_publish()
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -546,17 +573,22 @@ func _handle_rematch(id: int) -> void:
 	_rematch_votes[id] = true
 	player.ready = true
 	state["rematch_votes"] = _rematch_votes.keys()
+	if not _start_agreed_rematch():
+		_publish()
+
+
+func _start_agreed_rematch() -> bool:
+	if state.get("phase") != "results":
+		return false
 	var eligible: Array = roster.filter(func(entry): return entry.connected)
-	if eligible.size() >= 2:
-		var all_ready := true
-		for entry in eligible:
-			if not _rematch_votes.has(entry.id):
-				all_ready = false
-		if all_ready:
-			roster = eligible
-			_begin_match()
-			return
-	_publish()
+	if eligible.size() < 2:
+		return false
+	for entry in eligible:
+		if not _rematch_votes.has(entry.id):
+			return false
+	roster = eligible
+	_begin_match()
+	return true
 
 
 func _roster_player(id: int) -> Dictionary:
