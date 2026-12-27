@@ -4,7 +4,7 @@ An original, colorful artillery game for **2–4 people on the same local networ
 
 ## Play a LAN match
 
-1. Extract the portable build for your computer. On Windows, launch `CraterCrew.exe`. On Linux, launch `CraterCrew.x86_64` (if necessary, run `chmod +x CraterCrew.x86_64` first).
+1. Download the ZIP for your computer from the [latest release](https://github.com/arachknight66/somethingsomething/releases/latest) and extract it. On Windows, launch `CraterCrew.exe`. On Linux, launch `CraterCrew.x86_64` (if necessary, run `chmod +x CraterCrew.x86_64` first).
 2. Connect every computer to the same router or wired LAN. Internet access, accounts, and a game server are not required.
 3. One player chooses **Host**, enters a name, and shares one of the displayed LAN addresses. The host also plays.
 4. Other players enter a name and select the discovered game, or enter the host's address to join directly.
@@ -84,6 +84,10 @@ dist/SHA256SUMS.txt
 ```
 
 The scripts import project assets first and export both targets with the matching x86-64 templates. ZIP files include this guide and third-party licenses. Builds are unsigned and use embedded game data. Set `GODOT=/absolute/path/to/godot` to select another installation of version 4.7.2. Export presets use project-local templates in `.tools/export_templates/`, which are populated by the bootstrap script.
+
+### Publish a release
+
+Set `config/version` in `project.godot`, commit, then push a matching tag such as `v1.0.0`. The release workflow builds both ZIPs, launches each on its own operating system, and publishes them only if that succeeds.
 
 ## Test
 
