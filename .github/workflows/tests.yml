@@ -1,0 +1,32 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .tools/godot.zip
+            .tools/SHA512-SUMS.txt
+          key: godot-${{ hashFiles('tools/bootstrap.sh') }}
+      - name: Install Godot
+        run: ./tools/bootstrap.sh --editor-only
+      - name: Import assets
+        run: ./.tools/godot --headless --path . --import
+      - name: Simulation
+        run: ./.tools/godot --headless --path . --script tests/test_simulation.gd
+      - name: UI
+        run: XDG_DATA_HOME="$(mktemp -d)" ./.tools/godot --headless --path . --script tests/test_ui.gd
+      - name: Network
+        run: python3 tools/test_network.py --godot .tools/godot

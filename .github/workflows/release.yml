@@ -1,0 +1,108 @@
+name: Release
+
+# Pull requests that touch packaging build and launch the downloads. Merging a new
+# config/version to main also publishes them.
+on:
+  pull_request:
+    paths: &packaging
+      - project.godot
+      - export_presets.cfg
+      - tools/bootstrap.sh
+      - tools/export.sh
+      - .github/workflows/release.yml
+  push:
+    branches: [main]
+    paths: *packaging
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot and export templates
+        run: ./tools/bootstrap.sh
+      - name: Export
+        run: ./tools/export.sh
+      - name: Simulation and UI tests
+        run: |
+          ./.tools/godot --headless --path . --script tests/test_simulation.gd
+          XDG_DATA_HOME="$(mktemp -d)" ./.tools/godot --headless --path . --script tests/test_ui.gd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: downloads
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  launch:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+            executable: CraterCrew.exe
+            engine: win64.exe
+            godot: Godot_v4.7.2-stable_win64_console.exe
+          - os: ubuntu-latest
+            platform: linux
+            executable: CraterCrew.x86_64
+            engine: linux.x86_64
+            godot: Godot_v4.7.2-stable_linux.x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: downloads
+          path: downloads
+      - name: Launch the packaged game
+        run: |
+          python -m zipfile -e "downloads/CraterCrew-${{ matrix.platform }}-x86_64.zip" package
+          cd "package/CraterCrew-${{ matrix.platform }}"
+          chmod +x "${{ matrix.executable }}"
+          "./${{ matrix.executable }}" --headless --quit-after 300 --log-file "$PWD/launch.log"
+          cat launch.log
+          grep -q "Godot Engine v4.7.2" launch.log
+          ! grep -E "ERROR|Parse Error" launch.log
+      - name: Play a networked match on this operating system
+        run: |
+          curl --fail --location --silent --show-error --retry 3 -o godot.zip "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_${{ matrix.engine }}.zip"
+          python -m zipfile -e godot.zip engine
+          chmod +x engine/*
+          "engine/${{ matrix.godot }}" --headless --path . --import
+          python tools/test_network.py --godot "$PWD/engine/${{ matrix.godot }}" --players 2 --scenarios match reconnect
+
+  publish:
+    needs: launch
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: downloads
+          path: downloads
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^config\/version="\(.*\)"$/\1/p' project.godot)
+          test -n "$version"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" >/dev/null 2>&1; then
+            echo "Version $version is already released. Raise config/version to publish a new one."
+            exit 0
+          fi
+          gh release create "v$version" downloads/* --target "$GITHUB_SHA" --title "Crater Crew $version" --notes-file docs/RELEASE_NOTES.md

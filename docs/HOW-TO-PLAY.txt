@@ -1,0 +1,34 @@
+CRATER CREW - HOW TO PLAY
+
+You need 2 to 4 computers on the same Wi-Fi or wired network.
+Everyone must use the same version of the game. Nothing needs installing.
+
+START THE GAME
+
+  Extract the whole ZIP first. Do not run the game from inside it.
+
+  Windows: double-click CraterCrew.exe.
+    The game is not code-signed, so Windows may say "Windows protected
+    your PC". If you downloaded it from the official release page, choose
+    More info, then Run anyway.
+    If Windows Firewall asks, allow access on private networks.
+
+  Linux: run CraterCrew.x86_64.
+    If it will not start, run this first:  chmod +x CraterCrew.x86_64
+
+PLAY TOGETHER
+
+  1. One player chooses "Host a match". The host plays too.
+  2. Everyone else chooses "Find a LAN match" and picks the game.
+     If it is not listed, type the address shown on the host's screen.
+  3. Everyone presses "I'm ready", then the host starts.
+
+CONTROLS
+
+  A / D          drive            Left / Right   aim
+  Up / Down      power            1 to 6         choose a weapon
+  Space          fire             Escape         settings
+  F11            fullscreen
+
+Most points after ten rounds wins. If players cannot connect, see
+"Network troubleshooting" in README.md.

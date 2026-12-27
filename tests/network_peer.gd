@@ -29,6 +29,8 @@ var settling_fixture_started := false
 var settling_client_started := false
 var flat_driving_verified := false
 var airborne_lock_verified := false
+# Kept referenced but never polled, so the host is not told about the drop.
+var abandoned_peer: MultiplayerPeer
 
 
 func _initialize() -> void:
@@ -175,6 +177,15 @@ func _process(_delta: float) -> bool:
 			session.leave_game()
 			_finish_lifecycle({"ok": true, "role": role, "left": true})
 			return false
+	if scenario == "takeover" and role == "client" and not reconnect_started and int(state.get("turn_id", 0)) >= 3 and state.get("phase") == "aiming":
+		# Vanish without telling the host, as a dead link does, then come back
+		# while the host still believes the old connection is alive.
+		reconnect_started = true
+		scheduled_turn = -1
+		abandoned_peer = session.multiplayer.multiplayer_peer
+		session.multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+		session.call("_begin_reconnect")
+		return false
 	if scenario == "reconnect" and role == "client" and index == 1 and not reconnect_started and int(state.get("turn_id", 0)) >= 3 and state.get("phase") == "aiming":
 		reconnect_started = true
 		scheduled_turn = -1
@@ -224,9 +235,9 @@ func _on_session_ended(reason: String) -> void:
 		_finish_lifecycle({"ok": true, "role": role, "host_exit_notified": true})
 	elif scenario == "protocol" and role == "client" and reason == "Game versions do not match.":
 		_finish_lifecycle({"ok": true, "role": role, "protocol_rejected": true})
-	elif scenario == "full" and index == expected_players and reason.begins_with("Could not reach the host"):
+	elif scenario == "full" and index == expected_players and reason == "This game is full.":
 		_finish_lifecycle({"ok": true, "role": role, "extra_rejected": true})
-	elif scenario == "running" and index == expected_players and reason == "This game is full or already in progress.":
+	elif scenario == "running" and index == expected_players and reason == "This game is already in progress.":
 		_finish_lifecycle({"ok": true, "role": role, "extra_rejected": true})
 	else:
 		_fail("Unexpected session end: " + reason)
@@ -330,9 +341,9 @@ func _prepare_settling_fixture() -> void:
 		return
 	flat_driving_verified = true
 	await create_timer(0.095).timeout
-	# A narrow high ledge supports the tank initially. Driving eight units
-	# clears the support and produces a substantial physical fall.
-	for x in range(285):
+	# The tank leans over the lip of a high ledge. Driving eight units clears
+	# its last support and produces a substantial physical fall.
+	for x in range(293):
 		terrain[x] = 500.0
 	session.state.terrain = terrain
 	host_tank.x = 1100.0
@@ -401,6 +412,8 @@ func _take_turn(turn_id: int) -> void:
 		else:
 			session.rpc_id(1, "_action", "fire", invalid_values)
 	await create_timer(0.09).timeout
+	if completed:
+		return
 	if session.paused:
 		scheduled_turn = -1
 		return

@@ -847,6 +847,8 @@ func _process(delta: float) -> void:
 	if direction != 0 and move_clock >= 0.08:
 		Session.request_move(signi(direction) * 4.0)
 		move_clock = 0.0
+	# The post-drive lock ends with time, not with a state change, so poll it here.
+	_update_fire_state()
 
 func _input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed:

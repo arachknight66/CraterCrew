@@ -32,6 +32,7 @@ export_target() {
     exit 1
   fi
   cp "$ROOT/README.md" "$ROOT/dist/$platform/README.md"
+  cp "$ROOT/docs/HOW-TO-PLAY.txt" "$ROOT/dist/$platform/HOW-TO-PLAY.txt"
   cp "$ROOT/docs/LICENSE-GODOT.txt" "$ROOT/dist/$platform/licenses/GODOT.txt"
   cp "$ROOT/docs/GODOT-COPYRIGHT.txt" "$ROOT/dist/$platform/licenses/GODOT-THIRD-PARTY.txt"
   cp "$ROOT/assets/fonts/LICENSE.txt" "$ROOT/dist/$platform/licenses/OPEN-SANS.txt"

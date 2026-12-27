@@ -99,6 +99,28 @@ func _test_movement() -> void:
 	simulation.move_tank(state, 1, -80.0)
 	_check(is_equal_approx(state["players"][0]["x"], 270.0) and is_equal_approx(state["players"][0]["y"], 520.0), "Downhill drops must be allowed and settle without damage")
 	_check(state["players"][0]["score"] == 0, "Falling must not change score")
+	# Beside a cliff, no position may leave a tank unable to drive away on flat ground.
+	for offset: int in range(0, 45):
+		state["players"][0]["x"] = 340.0 - offset
+		simulation._settle_tanks(state)
+		_check(state["players"][0]["y"] <= 520.001, "A tank must never rest below the ground")
+		state["players"][0]["fuel"] = 80.0
+		simulation.move_tank(state, 1, -80.0)
+		_check(is_equal_approx(state["players"][0]["x"], 260.0 - offset) and is_equal_approx(state["players"][0]["y"], 520.0), "A cliff behind a tank must not stop it driving away (offset %d)" % offset)
+	# Tipping that starts only after the drive ends must lock the tank like a fall does.
+	state = _flat_match()
+	state["players"][0]["body_angle"] = 0.6
+	state["players"][0]["y"] = simulation._support_at_angle(state["terrain"], 300.0, 0.6)
+	simulation.move_tank(state, 1, 4.0)
+	_check(state["players"][0]["move_airborne"], "A tank still settling after a drive must report it")
+	state = _flat_match()
+	simulation.move_tank(state, 1, 4.0)
+	_check(not state["players"][0]["move_airborne"], "Driving on flat ground must not lock the tank")
+	for x: int in range(1601):
+		terrain[x] = 520.0 - maxf(0.0, x - 340.0) * 1.2
+	state["terrain"] = terrain
+	simulation.move_tank(state, 1, 80.0)
+	_check(state["players"][0]["x"] < 355.0, "A slope steeper than the climb limit must stop a tank")
 
 
 func _test_scoring_and_craters() -> void:

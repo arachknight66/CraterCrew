@@ -1,6 +1,7 @@
 class_name GameSimulation
 extends RefCounted
 
+# Fixed by the heightmap format and the arena view, so not part of the tunable balance.
 const WORLD_WIDTH: int = 1600
 const WORLD_HEIGHT: int = 780
 const SHELL: int = 0
@@ -9,6 +10,12 @@ const SCATTER: int = 2
 const BURROWER: int = 3
 const ROLLER: int = 4
 const SKIPPER: int = 5
+# How far past the leading track the climb check looks for a steep face.
+const CLIMB_LOOKAHEAD: float = 4.0
+# Largest height change the tracks follow in one step without falling or hopping.
+const MAX_TRACK_STEP: float = 1.5
+# A drive that is still tipping or falling after this long locks the tank until it lands.
+const SETTLE_LOCK_SECONDS: float = 0.05
 
 var balance = preload("res://resources/balance.tres")
 
@@ -87,12 +94,16 @@ func move_tank(state: Dictionary, player_id: int, distance: float) -> bool:
 			break
 		var old_pose: Dictionary = ground_pose(terrain, float(player["x"]))
 		var next_pose: Dictionary = ground_pose(terrain, next_x)
-		if float(old_pose["y"]) - float(next_pose["y"]) > tan(deg_to_rad(balance.max_climb_degrees)) * actual_step + 0.05:
+		# The hull's centre also rises when the tank levels out beside a wall behind it.
+		# Refuse the step only if the ground ahead is steep too, or the hull would hop.
+		var climb: float = tan(deg_to_rad(balance.max_climb_degrees))
+		var lift: float = float(old_pose["y"]) - float(next_pose["y"])
+		if lift > climb * actual_step + 0.05 and (lift > MAX_TRACK_STEP or _rise_ahead(terrain, next_x, direction) > climb * CLIMB_LOOKAHEAD):
 			break
 		var dt: float = actual_step / balance.tank_drive_speed
 		player["x"] = next_x
 		# Track modest slopes directly. A ledge leaves the tank in free fall.
-		if absf(float(player["y"]) - float(next_pose["y"])) < 1.5 and is_zero_approx(float(dynamics[player_id])):
+		if absf(float(player["y"]) - float(next_pose["y"])) < MAX_TRACK_STEP and is_zero_approx(float(dynamics[player_id])):
 			player["y"] = next_pose["y"]
 			player["body_angle"] = next_pose["body_angle"]
 		else:
@@ -114,7 +125,7 @@ func move_tank(state: Dictionary, player_id: int, distance: float) -> bool:
 	player["move_from"] = initial
 	player["move_duration"] = elapsed
 	player["move_track"] = track
-	player["move_airborne"] = airborne
+	player["move_airborne"] = airborne or settle_time > SETTLE_LOCK_SECONDS
 	return true
 
 
@@ -147,7 +158,11 @@ func resolve_shot(state: Dictionary, player_id: int, weapon: int, angle: float, 
 	var tick: int = 0
 	var elapsed: float = 0.0
 	var settle_time: float = 0.0
-	while not projectiles.is_empty() or not _tanks_settled(next_state, dynamics):
+	# A settled tank stays put until an explosion changes the ground, so it needs no physics.
+	var resting: Dictionary = {}
+	for tank: Dictionary in next_state["players"]:
+		resting[tank["id"]] = _tank_settled(tank, next_state["terrain"], dynamics)
+	while not projectiles.is_empty() or resting.values().has(false):
 		if elapsed >= balance.maximum_shot_duration and not projectiles.is_empty():
 			for projectile: Dictionary in projectiles:
 				_record_point(trails, projectile, elapsed)
@@ -160,7 +175,10 @@ func resolve_shot(state: Dictionary, player_id: int, weapon: int, angle: float, 
 		elapsed = float(tick) * dt
 		# Tanks move continuously between impacts, so later scatter blasts hit their actual pose.
 		for tank: Dictionary in next_state["players"]:
-			_step_tank(tank, next_state["terrain"], dynamics, dt)
+			if not resting[tank["id"]]:
+				_step_tank(tank, next_state["terrain"], dynamics, dt)
+				resting[tank["id"]] = _tank_settled(tank, next_state["terrain"], dynamics)
+		var explosion_count: int = explosions.size()
 		var survivors: Array = []
 		var spawned: Array = []
 		for projectile: Dictionary in projectiles:
@@ -172,6 +190,9 @@ func resolve_shot(state: Dictionary, player_id: int, weapon: int, angle: float, 
 				survivors.append(projectile)
 		survivors.append_array(spawned)
 		projectiles = survivors
+		if explosions.size() > explosion_count:
+			for tank: Dictionary in next_state["players"]:
+				resting[tank["id"]] = _tank_settled(tank, next_state["terrain"], dynamics)
 		if tick % 3 == 0:
 			for index: int in range(tank_tracks.size()):
 				_record_tank(tank_tracks[index], next_state["players"][index], elapsed)
@@ -543,7 +564,9 @@ func _terrain_height(terrain: PackedFloat32Array, x: float) -> float:
 
 
 func ground_pose(terrain: PackedFloat32Array, x: float) -> Dictionary:
-	var wheel_span: float = balance.tank_half_width - 3.0
+	# Measure slope across the full hull. A narrower span reads flat ground while a hull
+	# corner still overlaps a cliff, which lifts the resting pose to the top of that cliff.
+	var wheel_span: float = balance.tank_half_width
 	var slope: float = (_terrain_height(terrain, x + wheel_span) - _terrain_height(terrain, x - wheel_span)) / (wheel_span * 2.0)
 	var angle: float = clampf(atan(slope), -deg_to_rad(balance.tank_max_tilt_degrees), deg_to_rad(balance.tank_max_tilt_degrees))
 	return {"y": _support_at_angle(terrain, x, angle), "body_angle": angle}
@@ -562,6 +585,11 @@ func _support_at_angle(terrain: PackedFloat32Array, x: float, angle: float) -> f
 			var edge := Vector2(side * balance.tank_half_width, height).rotated(angle)
 			support = minf(support, _terrain_height(terrain, x + edge.x) - edge.y)
 	return support
+
+
+func _rise_ahead(terrain: PackedFloat32Array, x: float, direction: float) -> float:
+	var lead: float = x + direction * balance.tank_half_width
+	return _terrain_height(terrain, lead) - _terrain_height(terrain, lead + direction * CLIMB_LOOKAHEAD)
 
 
 func _support_height(terrain: PackedFloat32Array, x: float) -> float:
@@ -597,13 +625,6 @@ func _step_tank(player: Dictionary, terrain: PackedFloat32Array, dynamics: Dicti
 func _tank_settled(player: Dictionary, terrain: PackedFloat32Array, dynamics: Dictionary) -> bool:
 	var pose: Dictionary = ground_pose(terrain, float(player["x"]))
 	return absf(float(player["y"]) - float(pose["y"])) < 0.001 and absf(float(player.get("body_angle", 0.0)) - float(pose["body_angle"])) < 0.001 and is_zero_approx(float(dynamics.get(player["id"], 0.0)))
-
-
-func _tanks_settled(state: Dictionary, dynamics: Dictionary) -> bool:
-	for player: Dictionary in state["players"]:
-		if not _tank_settled(player, state["terrain"], dynamics):
-			return false
-	return true
 
 
 func _settle_tanks(state: Dictionary) -> void:

@@ -62,6 +62,8 @@ func _run() -> void:
 	await _frames()
 	_check(game.screen == "battle" and session.state.phase == "aiming", "Starting the lobby must open the live battlefield")
 	_prepare_local_turn()
+	# Fire unlocks 0.10 s after the last drive input, however fast frames render.
+	await create_timer(0.15).timeout
 	await _frames()
 	_check(game.weapon_buttons.size() == 6 and not game.fire_button.disabled, "The active local player must receive all six weapon controls and Fire")
 
@@ -81,7 +83,9 @@ func _run() -> void:
 	await _frames()
 	_check(session.state.players[0].x > initial_x and session.state.players[0].fuel < 80.0, "Holding D must move the authoritative tank and spend fuel")
 	_check(game.fuel_label.text != "DRIVE  80 / 80", "The driving allowance shown in the HUD must update")
-	await create_timer(0.12).timeout
+	await create_timer(0.15).timeout
+	await _frames()
+	_check(not game.fire_button.disabled, "Fire must unlock by itself once driving stops")
 
 	game.weapon_buttons[0].grab_focus()
 	var ammunition_before: int = session.state.players[0].ammo[2]
@@ -104,12 +108,45 @@ func _run() -> void:
 	session._handle_rematch(2)
 	await _frames()
 	_check(game.screen == "battle" and session.state.round == 1 and session.state.players[0].ammo == [3, 2, 2, 1, 1, 1], "A unanimous rematch must return to battle with a fresh arsenal")
+	# The last holdout leaving must not strand players who already voted.
+	session.roster.append({"id": 3, "name": "Holdout", "color": 2, "ready": false, "connected": true})
+	session._peer_players[103] = 3
+	_show_fixture_results()
+	session._handle_rematch(1)
+	session._handle_rematch(2)
+	_check(session.state.phase == "results", "A rematch must wait for every connected player")
+	session._on_peer_disconnected(103)
+	_check(session.state.phase == "results", "A dropped player's seat must be held through the reconnect window")
+	session._deadlines[3] = 0
+	session._expire_players()
+	_check(session.state.phase == "aiming" and session.roster.size() == 2, "The rematch must start once the last holdout is gone")
+	await _frames()
+	_test_damage_squash()
 	_show_fixture_results()
 	await _frames()
 	_click("Back to the main menu")
 	await create_timer(0.22).timeout
 	_check(game.screen == "menu" and not session.is_host, "Leaving results must close the session and return to the menu")
 	await _cleanup()
+
+
+func _test_damage_squash() -> void:
+	var arena: Control = game.arena
+	var struck := Vector2(300.0, 520.0)
+	arena.playback = {"duration": 3.0, "explosions": [
+		{"position": Vector2(280.0, 515.0), "time": 1.0, "radius": 48.0, "points": {1: 60}}]}
+	arena.elapsed = 0.99
+	_check(is_zero_approx(arena._damage_pose(1, struck).compression), "A tank must not squash before the blast lands")
+	arena.elapsed = 1.06
+	var pose: Dictionary = arena._damage_pose(1, struck)
+	_check(pose.compression > 0.25 and pose.lean > 0.0 and pose.flash > 0.0, "A damaged tank must flatten, flash and lean away from the blast")
+	_check(is_zero_approx(arena._damage_pose(2, struck).compression), "An undamaged tank must keep its shape")
+	arena.elapsed = 1.21
+	_check(arena._damage_pose(1, struck).compression < 0.0, "The hull must rebound taller after flattening")
+	arena.elapsed = 1.85
+	_check(is_zero_approx(arena._damage_pose(1, struck).compression), "The squash must settle completely")
+	_check(is_equal_approx(arena.squash_transform(0.3, 0.2).determinant(), 1.0), "Squashing must preserve the tank's area")
+	arena.playback = {}
 
 
 func _prepare_local_turn() -> void:
