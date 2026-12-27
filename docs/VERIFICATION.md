@@ -19,4 +19,4 @@ Local logs and captures are generated under `test-results/`. Release artifacts a
 
 ## Remaining hardware checks
 
-The Windows executable was exported and its archive verified, but **was not run on native Windows**. **No physical Windows-to-Linux LAN session was available.** Same-machine ENet/UDP tests do not establish router, Wi-Fi isolation, firewall, or native Windows behavior. Follow the physical-machine checklist in [TESTING.md](TESTING.md) for those checks.
+The packaged Windows executable started without errors in headless mode on a GitHub-hosted native Windows machine, and a two-player match and reconnection between processes passed there. **Its graphics, sound and input were not checked on native Windows.** **No physical Windows-to-Linux LAN session was available.** Same-machine ENet/UDP tests do not establish router, Wi-Fi isolation, or firewall behavior. Follow the physical-machine checklist in [TESTING.md](TESTING.md) for those checks.
