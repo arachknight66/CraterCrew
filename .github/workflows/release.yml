@@ -1,8 +1,18 @@
 name: Release
 
+# Pull requests that touch packaging build and launch the downloads. Merging a new
+# config/version to main also publishes them.
 on:
+  pull_request:
+    paths: &packaging
+      - project.godot
+      - export_presets.cfg
+      - tools/bootstrap.sh
+      - tools/export.sh
+      - .github/workflows/release.yml
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths: *packaging
 
 permissions:
   contents: read
@@ -13,8 +23,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Check that the tag matches the project version
-        run: grep -Fx "config/version=\"${GITHUB_REF_NAME#v}\"" project.godot
       - name: Install Godot and export templates
         run: ./tools/bootstrap.sh
       - name: Export
@@ -77,6 +85,7 @@ jobs:
 
   publish:
     needs: launch
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -89,4 +98,11 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" downloads/* --verify-tag --title "Crater Crew ${GITHUB_REF_NAME#v}" --notes-file docs/RELEASE_NOTES.md
+        run: |
+          version=$(sed -n 's/^config\/version="\(.*\)"$/\1/p' project.godot)
+          test -n "$version"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" >/dev/null 2>&1; then
+            echo "Version $version is already released. Raise config/version to publish a new one."
+            exit 0
+          fi
+          gh release create "v$version" downloads/* --target "$GITHUB_SHA" --title "Crater Crew $version" --notes-file docs/RELEASE_NOTES.md

@@ -87,7 +87,7 @@ The scripts import project assets first and export both targets with the matchin
 
 ### Publish a release
 
-Set `config/version` in `project.godot`, commit, then push a matching tag such as `v1.0.0`. The release workflow builds both ZIPs, launches each on its own operating system, and publishes them only if that succeeds.
+Raise `config/version` in `project.godot` and merge it to `main`. The release workflow builds both ZIPs, launches each on its own operating system, and publishes them only if that succeeds.
 
 ## Test
 
